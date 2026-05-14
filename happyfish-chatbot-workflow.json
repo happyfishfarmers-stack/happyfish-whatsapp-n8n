@@ -1,0 +1,404 @@
+{
+  "name": "HappyFish Farmers WhatsApp (WAHA + OpenAI)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "happyfish-waha",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "a1111111-1111-4111-8111-111111111111",
+      "name": "WAHA Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-1400, 300],
+      "webhookId": "happyfish-waha-inbound"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const root = $input.first().json;\nconst body = root.body ?? root;\nconst payload = body.payload ?? body;\nconst session = body.session || payload.session || 'default';\n\nconst id =\n  payload.id ||\n  payload._data?.id?.id ||\n  payload._data?.id ||\n  body.id ||\n  `${Date.now()}`;\n\nlet from = payload.from || payload._data?.from?.user || payload._data?.from || '';\nif (!from && payload._data?.wid) {\n  from = `${payload._data.wid.user}@${payload._data.wid.server || 'c.us'}`;\n}\n\nconst rawChatId = from.includes('@') ? from : `${from}@c.us`;\nconst phone = rawChatId.replace(/@c\\.us|@s\\.whatsapp\\.net/gi, '');\n\nconst hasMedia = Boolean(payload.hasMedia || payload._data?.mimetype);\nconst typeChat = payload.type || payload._data?.type || 'chat';\nconst isPtt = typeChat === 'ptt' || (hasMedia && String(payload.body || '').trim() === '');\n\nlet bodyText = String(payload.body ?? payload.text ?? payload.caption ?? '').trim();\n\nconst staticData = $getWorkflowStaticData('global');\nstaticData.seenIds = staticData.seenIds || {};\nif (staticData.seenIds[id]) {\n  return [{ json: { duplicate: true } }];\n}\nstaticData.seenIds[id] = Date.now();\n\nstaticData.welcome = staticData.welcome || {};\nconst day = new Date().toISOString().slice(0, 10);\nconst wkey = `${phone}|${day}`;\nconst firstToday = !staticData.welcome[wkey];\nstaticData.welcome[wkey] = true;\n\nconst t = bodyText.toLowerCase();\nconst humanKeys = ['human', 'agent', 'speak to someone', 'real person', 'speak to a human'];\nconst wantHuman =\n  humanKeys.some((k) => t.includes(k)) || t === 'help' || t === '5' || t.startsWith('5️⃣');\n\nlet mediaUrl = payload.media?.url || null;\nconst base = $env.WAHA_INTERNAL_URL || 'http://waha:3000';\nif (mediaUrl && !String(mediaUrl).startsWith('http')) {\n  mediaUrl = `${String(base).replace(/\\/$/, '')}${String(mediaUrl).startsWith('/') ? '' : '/'}${mediaUrl}`;\n}\n\nreturn [\n  {\n    json: {\n      duplicate: false,\n      session,\n      rawChatId,\n      phone,\n      messageId: id,\n      bodyText,\n      isPtt,\n      mediaUrl,\n      firstToday,\n      wantHuman,\n    },\n  },\n];\n"
+      },
+      "id": "b2222222-2222-4222-8222-222222222222",
+      "name": "Code Router",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-1180, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "dupc",
+              "leftValue": "={{ $json.duplicate }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c3333333-3333-4333-8333-333333333333",
+      "name": "IF Duplicate",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [-960, 300]
+    },
+    {
+      "parameters": {},
+      "id": "d4444444-4444-4444-8444-444444444444",
+      "name": "Stop Duplicate",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [-740, 160]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "humc",
+              "leftValue": "={{ $json.wantHuman }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e5555555-5555-4555-8555-555555555555",
+      "name": "IF Human",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [-740, 380]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.WAHA_INTERNAL_URL || 'http://waha:3000').replace(/\\/$/, '') + '/api/sendText' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-Api-Key", "value": "={{ $env.WAHA_API_KEY }}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: $('Code Router').item.json.session, chatId: $('Code Router').item.json.rawChatId, text: \"Connecting you to our team now. Please hold, someone will respond shortly. 🙏\" }) }}"
+      },
+      "id": "f6666666-6666-4666-8666-666666666666",
+      "name": "WAHA Reply Handoff Customer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-520, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.WAHA_INTERNAL_URL || 'http://waha:3000').replace(/\\/$/, '') + '/api/sendText' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-Api-Key", "value": "={{ $env.WAHA_API_KEY }}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: $('Code Router').item.json.session, chatId: $env.OWNER_CHAT_ID || ($env.OWNER_WHATSAPP_NUMBER + '@c.us'), text: '⚠️ HANDOFF REQUEST from +' + $('Code Router').item.json.phone + ': ' + $('Code Router').item.json.bodyText }) }}"
+      },
+      "id": "g7777777-7777-4777-8777-777777777777",
+      "name": "WAHA Notify Owner Handoff",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-520, 460]
+    },
+    {
+      "parameters": {},
+      "id": "h8888888-8888-4888-8888-888888888888",
+      "name": "Stop After Human",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [-280, 380]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "pvc",
+              "leftValue": "={{ $json.isPtt }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "i9999999-9999-4999-8999-999999999999",
+      "name": "IF Voice",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [-520, 620],
+      "notesInFlow": true,
+      "notes": "Requires mediaUrl from WAHA. If voice fails, set mediaUrl in WAHA webhook mapping or extend Code Router."
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Code Router').item.json.mediaUrl }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "X-Api-Key", "value": "={{ $env.WAHA_API_KEY }}" }]
+        },
+        "options": { "response": { "response": { "responseFormat": "file" } } }
+      },
+      "id": "jaaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "name": "HTTP Download Voice",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-280, 540],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/audio/transcriptions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "Authorization", "value": "=Bearer {{ $env.OPENAI_API_KEY }}" }]
+        },
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            { "name": "model", "value": "whisper-1" },
+            { "parameterType": "formBinaryData", "name": "file", "inputDataFieldName": "data" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "kbbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "name": "OpenAI Whisper",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-40, 540],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $('Code Router').first().json;\nconst t = String($input.first().json.text || '').trim();\nreturn [{ json: { ...r, bodyText: t || r.bodyText } }];\n"
+      },
+      "id": "lcccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      "name": "Code After Voice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [200, 540]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: $('Code Router').first().json }];\n"
+      },
+      "id": "mdddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      "name": "Code Pass Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [200, 700]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $input.first().json;\nconst first = Boolean(r.firstToday);\nconst welcomeBlock =\n  \"If firstToday is true, your FIRST message to the customer must be exactly:\\\\n\" +\n  \"Hello! 👋 Welcome to HappyFish Farmers.\\\\n\\\\n\" +\n  \"I'm your virtual assistant.\\\\n\\\\n\" +\n  \"Reply with:\\\\n\" +\n  \"1️⃣ Training & Courses\\\\n\" +\n  \"2️⃣ Book a Farm Visit\\\\n\" +\n  \"3️⃣ Prices & Payment\\\\n\" +\n  \"4️⃣ Ask a Question\\\\n\" +\n  \"5️⃣ Speak to a Human 👤\\\\n\\\\n\" +\n  \"Then answer their question in the same message (still under ~150 words total).\\\\n\";\n\nconst system =\n  \"You are the virtual assistant for HappyFish Farmers, a tilapia fish farming training business in Lusaka, Zambia (owner: Michael Kufamuyeke Imbula).\\\\n\\\\n\" +\n  \"SERVICES & PRICES (never invent others):\\\\n\" +\n  \"1) Online Tilapia Farming Training — K1,000 (WhatsApp/online after payment). Covers site selection, pond preparation, feeding, water management, disease control, harvesting.\\\\n\" +\n  \"2) Physical Farm Visitation — K3,500 (half day, hands-on in Lusaka; directions after booking).\\\\n\" +\n  \"3) Fish Pond Site Selection Video Course — K120 (downloadable).\\\\n\\\\n\" +\n  \"PAYMENT: Airtel Money 0977563853. Cash on farm visit (deposit required). After Airtel payment, send proof on WhatsApp; access within about 2 hours.\\\\n\\\\n\" +\n  \"Fingerlings: not sold — training & visits focus. Species: Tilapia.\\\\n\\\\n\" +\n  \"BOOKING: collect name, service, date. When booking is fully confirmed, end with EXACTLY one line:\\\\n\" +\n  \"META:booking|Full Name|Service|Date\\\\n\" +\n  \"Otherwise omit META line.\\\\n\\\\n\" +\n  \"TONE: friendly, simple, professional; not pushy. Match English, Nyanja, or Bemba if customer uses them. ~150 words max.\\\\n\" +\n  (first ? welcomeBlock : '');\n\nreturn [\n  {\n    json: {\n      ...r,\n      openaiBody: {\n        model: 'gpt-4o-mini',\n        temperature: 0.7,\n        max_tokens: 300,\n        messages: [\n          { role: 'system', content: system },\n          { role: 'user', content: r.bodyText || '(empty)' },\n        ],\n      },\n    },\n  },\n];\n"
+      },
+      "id": "offffffff-ffff-4fff-8fff-ffffffffffff",
+      "name": "Code Build OpenAI Body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 620]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{ $env.OPENAI_API_KEY }}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.openaiBody) }}"
+      },
+      "id": "s4444444-4444-4444-8444-444444444445",
+      "name": "OpenAI Chat",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 620],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $('Code Build OpenAI Body').first().json;\nlet ai;\ntry {\n  ai = $input.first().json;\n} catch (e) {\n  ai = {};\n}\nconst content = ai.choices?.[0]?.message?.content || '';\nconst marker = 'META:booking|';\nlet hasBooking = false;\nlet custName = '';\nlet service = '';\nlet bookingDate = '';\nif (content.includes(marker)) {\n  const idx = content.lastIndexOf(marker);\n  const tail = content.slice(idx + marker.length).trim();\n  const parts = tail.split('|').map((s) => s.trim());\n  if (parts.length >= 3) {\n    hasBooking = true;\n    custName = parts[0] || '';\n    service = parts[1] || '';\n    bookingDate = parts[2] || '';\n  }\n}\nconst aiReply = hasBooking ? content.slice(0, content.lastIndexOf(marker)).trim() : content.trim();\nreturn [{ json: { ...r, aiReply, hasBooking, custName, service, bookingDate } }];\n"
+      },
+      "id": "t5555555-5555-4555-8555-555555555556",
+      "name": "Code Parse AI",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 620]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "bkc",
+              "leftValue": "={{ $json.hasBooking }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "u6666666-6666-4666-8666-666666666667",
+      "name": "IF Booking",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1340, 620]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": { "__rl": true, "value": "={{ $env.GOOGLE_SHEETS_ID }}", "mode": "id" },
+        "sheetName": { "__rl": true, "value": "HappyFish Bookings", "mode": "name" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "={{ $now }}",
+            "Customer Phone": "={{ $('Code Parse AI').item.json.phone }}",
+            "Name": "={{ $('Code Parse AI').item.json.custName }}",
+            "Service": "={{ $('Code Parse AI').item.json.service }}",
+            "Date": "={{ $('Code Parse AI').item.json.bookingDate }}",
+            "Status": "Pending"
+          }
+        },
+        "options": {}
+      },
+      "id": "v7777777-7777-4777-8777-777777777778",
+      "name": "Google Sheets Append",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1560, 500],
+      "notesInFlow": true,
+      "notes": "Add Google Sheets OAuth2 credentials. Sheet tab must be named: HappyFish Bookings"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.WAHA_INTERNAL_URL || 'http://waha:3000').replace(/\\/$/, '') + '/api/sendText' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-Api-Key", "value": "={{ $env.WAHA_API_KEY }}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: $('Code Parse AI').item.json.session, chatId: $env.OWNER_CHAT_ID || ($env.OWNER_WHATSAPP_NUMBER + '@c.us'), text: '📅 NEW BOOKING: ' + $('Code Parse AI').item.json.custName + ' wants ' + $('Code Parse AI').item.json.service + ' on ' + $('Code Parse AI').item.json.bookingDate + '. Phone: +' + $('Code Parse AI').item.json.phone }) }}"
+      },
+      "id": "w8888888-8888-4888-8888-888888888889",
+      "name": "WAHA Owner Booking Ping",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1780, 500]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.WAHA_INTERNAL_URL || 'http://waha:3000').replace(/\\/$/, '') + '/api/sendText' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-Api-Key", "value": "={{ $env.WAHA_API_KEY }}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: $('Code Parse AI').item.json.session, chatId: $('Code Parse AI').item.json.rawChatId, text: $('Code Parse AI').item.json.aiReply || \"Sorry, I had a small issue. Please type your message again or type HUMAN to speak to our team. 🙏\" }) }}"
+      },
+      "id": "zbbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbc",
+      "name": "WAHA Send AI Reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2000, 620]
+    }
+  ],
+  "connections": {
+    "WAHA Webhook": { "main": [[{ "node": "Code Router", "type": "main", "index": 0 }]] },
+    "Code Router": { "main": [[{ "node": "IF Duplicate", "type": "main", "index": 0 }]] },
+    "IF Duplicate": {
+      "main": [
+        [{ "node": "Stop Duplicate", "type": "main", "index": 0 }],
+        [{ "node": "IF Human", "type": "main", "index": 0 }]
+      ]
+    },
+    "IF Human": {
+      "main": [
+        [
+          { "node": "WAHA Reply Handoff Customer", "type": "main", "index": 0 },
+          { "node": "WAHA Notify Owner Handoff", "type": "main", "index": 0 }
+        ],
+        [{ "node": "IF Voice", "type": "main", "index": 0 }]
+      ]
+    },
+    "WAHA Reply Handoff Customer": { "main": [[{ "node": "Stop After Human", "type": "main", "index": 0 }]] },
+    "WAHA Notify Owner Handoff": { "main": [[{ "node": "Stop After Human", "type": "main", "index": 0 }]] },
+    "IF Voice": {
+      "main": [
+        [{ "node": "HTTP Download Voice", "type": "main", "index": 0 }],
+        [{ "node": "Code Pass Text", "type": "main", "index": 0 }]
+      ]
+    },
+    "HTTP Download Voice": { "main": [[{ "node": "OpenAI Whisper", "type": "main", "index": 0 }]] },
+    "OpenAI Whisper": { "main": [[{ "node": "Code After Voice", "type": "main", "index": 0 }]] },
+    "Code After Voice": { "main": [[{ "node": "Code Build OpenAI Body", "type": "main", "index": 0 }]] },
+    "Code Pass Text": { "main": [[{ "node": "Code Build OpenAI Body", "type": "main", "index": 0 }]] },
+    "Code Build OpenAI Body": { "main": [[{ "node": "OpenAI Chat", "type": "main", "index": 0 }]] },
+    "OpenAI Chat": { "main": [[{ "node": "Code Parse AI", "type": "main", "index": 0 }]] },
+    "Code Parse AI": { "main": [[{ "node": "IF Booking", "type": "main", "index": 0 }]] },
+    "IF Booking": {
+      "main": [
+        [{ "node": "Google Sheets Append", "type": "main", "index": 0 }],
+        [{ "node": "WAHA Send AI Reply", "type": "main", "index": 0 }]
+      ]
+    },
+    "Google Sheets Append": { "main": [[{ "node": "WAHA Owner Booking Ping", "type": "main", "index": 0 }]] },
+    "WAHA Owner Booking Ping": { "main": [[{ "node": "WAHA Send AI Reply", "type": "main", "index": 0 }]] }
+  },
+  "pinData": {},
+  "settings": { "executionOrder": "v1" },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 0,
+  "meta": { "templateCredsSetupCompleted": false },
+  "versionId": "00000000-0000-4000-8000-000000000002",
+  "id": "HappyFishWhatsAppWorkflow"
+}

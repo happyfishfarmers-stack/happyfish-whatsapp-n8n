@@ -1,0 +1,57 @@
+# HappyFish Farmers — WAHA + n8n (WhatsApp automation stack)
+# Usage: copy env.template to .env, fill values, then: docker compose up -d
+#
+# Ports: WAHA 3000, n8n 5678 (change in .env if you host multiple stacks)
+#
+# Railway: deploy WAHA + n8n as two services (see README). Set n8n WAHA_INTERNAL_URL to
+# http://<waha-service-slug>.railway.internal:3000 (private networking).
+
+services:
+  waha:
+    image: devlikeapro/waha:latest
+    container_name: happyfish-waha
+    restart: unless-stopped
+    ports:
+      - "${WAHA_PORT:-3000}:3000"
+    environment:
+      # WAHA / GOWS — see https://waha.devlike.pro/docs/how-to/engines/
+      WHATSAPP_DEFAULT_ENGINE: ${WHATSAPP_DEFAULT_ENGINE:-WEBJS}
+      WAHA_API_KEY: ${WAHA_API_KEY:?Set WAHA_API_KEY in .env}
+      WAHA_LOG_LEVEL: ${WAHA_LOG_LEVEL:-info}
+      # Dashboard + Swagger (WAHA Plus features may vary by image tag)
+      WHATSAPP_SWAGGER_USERNAME: ${WAHA_DASHBOARD_USERNAME:-admin}
+      WHATSAPP_SWAGGER_PASSWORD: ${WAHA_DASHBOARD_PASSWORD:?Set WAHA_DASHBOARD_PASSWORD in .env}
+    volumes:
+      - waha_sessions:/app/.sessions
+
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: happyfish-n8n
+    restart: unless-stopped
+    ports:
+      - "${N8N_PORT:-5678}:5678"
+    environment:
+      - N8N_BASIC_AUTH_ACTIVE=${N8N_BASIC_AUTH_ACTIVE:-true}
+      - N8N_BASIC_AUTH_USER=${N8N_BASIC_AUTH_USER:?Set N8N_BASIC_AUTH_USER in .env}
+      - N8N_BASIC_AUTH_PASSWORD=${N8N_BASIC_AUTH_PASSWORD:?Set N8N_BASIC_AUTH_PASSWORD in .env}
+      # Public URL where n8n is reachable (Railway / reverse proxy). Required for production webhooks.
+      - WEBHOOK_URL=${WEBHOOK_URL:-http://localhost:5678/}
+      - N8N_HOST=${N8N_HOST:-http://localhost:5678}
+      - GENERIC_TIMEZONE=${GENERIC_TIMEZONE:-Africa/Lusaka}
+      - TZ=${TZ:-Africa/Lusaka}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - WAHA_INTERNAL_URL=http://waha:3000
+      - WAHA_API_KEY=${WAHA_API_KEY:?Set WAHA_API_KEY in .env}
+      - OWNER_WHATSAPP_NUMBER=${OWNER_WHATSAPP_NUMBER:-}
+      - OWNER_CHAT_ID=${OWNER_CHAT_ID:-}
+      - GOOGLE_SHEETS_ID=${GOOGLE_SHEETS_ID:-}
+    volumes:
+      - n8n_data:/home/node/.n8n
+    depends_on:
+      - waha
+
+volumes:
+  waha_sessions:
+    name: happyfish_waha_sessions
+  n8n_data:
+    name: happyfish_n8n_data

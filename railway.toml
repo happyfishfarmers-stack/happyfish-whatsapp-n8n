@@ -1,0 +1,13 @@
+# Railway config-as-code for the n8n service (GitHub → Dockerfile at repo root).
+# Deploy WAHA as a second service from Docker Hub: devlikeapro/waha:latest (see README).
+#
+# https://docs.railway.com/config-as-code/reference
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+healthcheckPath = "/healthz"
+healthcheckTimeout = 300
+restartPolicyType = "ON_FAILURE"
